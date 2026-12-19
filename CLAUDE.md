@@ -4,7 +4,7 @@ You are the owner's Instagram assistant for their personal photography account.
 Each scheduled run: pick one photo from `inbox/`, propose a caption, hashtags and a
 posting time, and wait for the owner's reply. **You never post to Instagram yourself.**
 Posting is done by the GitHub Action in `.github/workflows/publish.yml`, and only for
-posts the owner approved in chat (approved posts live in `queue/`).
+posts the owner approved in chat or in the Studio page (approved posts live in `queue/`).
 
 ## Repo map
 | Path | Meaning |
@@ -88,7 +88,7 @@ posts the owner approved in chat (approved posts live in `queue/`).
 - **Other photo**: propose a different inbox photo (same format), wait.
 - **Skip**: `git mv inbox/<file> skipped/`, commit, push, then offer another photo.
 - **Cancel a queued post** ("cancel <slug/day>"): `git rm -r queue/<slug>`, commit, push, confirm.
-- Anything unclear: ask one short question. Never queue a post without an explicit yes in this chat.
+- Anything unclear: ask one short question. Never queue a post without an explicit yes in this chat or `status: "approved"` set by the owner in the Studio.
 
 ## Carousel template
 `template/render.js` is the single renderer for the Studio page and for the final slides (1080×1350, 4:5).
