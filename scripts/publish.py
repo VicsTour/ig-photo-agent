@@ -93,18 +93,40 @@ def append_log(post):
         })
 
 
+def wait_ready(container):
+    for _ in range(30):  # wait until Instagram has fetched and processed the media
+        status = call("GET", container, {"fields": "status_code"}).get("status_code")
+        if status == "FINISHED":
+            return
+        if status in ("ERROR", "EXPIRED"):
+            raise RuntimeError(f"container {container} status {status}")
+        time.sleep(5)
+    raise RuntimeError(f"container {container} not ready after 150 s")
+
+
 def publish_one(post, ig_id, image_url):
+    if post.get("type") == "carousel":
+        return publish_carousel(post, ig_id, image_url)
     params = {"image_url": image_url, "caption": post["caption"]}
     if post.get("alt_text"):
         params["alt_text"] = post["alt_text"]
     container = call("POST", f"{ig_id}/media", params)["id"]
-    for _ in range(30):  # wait until Instagram has fetched and processed the image
-        status = call("GET", container, {"fields": "status_code"}).get("status_code")
-        if status == "FINISHED":
-            break
-        if status in ("ERROR", "EXPIRED"):
-            raise RuntimeError(f"container {container} status {status}")
-        time.sleep(5)
+    wait_ready(container)
+    media_id = call("POST", f"{ig_id}/media_publish", {"creation_id": container})["id"]
+    meta = call("GET", media_id, {"fields": "permalink,timestamp"})
+    return media_id, meta.get("permalink", "")
+
+
+def publish_carousel(post, ig_id, base_url):
+    """base_url = folder URL; every slide becomes a carousel item, then one CAROUSEL container."""
+    children = []
+    for name in post["slides"][:10]:
+        child = call("POST", f"{ig_id}/media", {"image_url": f"{base_url}/{name}", "is_carousel_item": "true"})["id"]
+        wait_ready(child)
+        children.append(child)
+    container = call("POST", f"{ig_id}/media", {"media_type": "CAROUSEL", "children": ",".join(children),
+                                                "caption": post["caption"]})["id"]
+    wait_ready(container)
     media_id = call("POST", f"{ig_id}/media_publish", {"creation_id": container})["id"]
     meta = call("GET", media_id, {"fields": "permalink,timestamp"})
     return media_id, meta.get("permalink", "")
@@ -118,9 +140,11 @@ def run_publish(dry_run=False):
     post = posts[0]  # one post per run keeps posts spaced out
     repo = os.environ.get("GITHUB_REPOSITORY", "OWNER/REPO")
     sha = os.environ.get("GITHUB_SHA", "main")
-    image_url = f"https://raw.githubusercontent.com/{repo}/{sha}/{post['_path']}/photo.jpg"
+    folder_url = f"https://raw.githubusercontent.com/{repo}/{sha}/{post['_path']}"
+    image_url = folder_url if post.get("type") == "carousel" else f"{folder_url}/photo.jpg"
     if dry_run:
-        print(json.dumps({"would_publish": post["slug"], "image_url": image_url, "caption": post["caption"]}, indent=2, ensure_ascii=False))
+        urls = [f"{image_url}/{n}" for n in post["slides"]] if post.get("type") == "carousel" else [image_url]
+        print(json.dumps({"would_publish": post["slug"], "images": urls, "caption": post["caption"]}, indent=2, ensure_ascii=False))
         return
     ig_id = os.environ["IG_USER_ID"]
     me = call("GET", ig_id, {"fields": "username"})

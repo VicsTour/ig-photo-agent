@@ -1,0 +1,8 @@
+{
+  "name": "ig-photo-agent",
+  "private": true,
+  "description": "Carousel template renderer for the @vicstour agent",
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.65"
+  }
+}
