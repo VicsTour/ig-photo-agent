@@ -32,6 +32,7 @@ def main():
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--photo")
     src.add_argument("--set", help="inbox/<folder> = one carousel post")
+    ap.add_argument("--bg-file", help="uploaded background image for --set when spec.bg is 'image'")
     ap.add_argument("--spec", help="template spec JSON for --set (layout, bg, torn, labels, title, seed, order, labels_text)")
     ap.add_argument("--caption-file", required=True)
     ap.add_argument("--publish-at", required=True, help="ISO time with offset, e.g. 2026-11-24T19:30:00+07:00")
@@ -94,7 +95,7 @@ def queue_set(a, caption, when):
     stem = re.sub(r"[^a-zA-Z0-9_-]+", "-", os.path.basename(set_dir)).strip("-")
     slug = f"{when.strftime('%Y-%m-%d-%H%M')}-{stem}"[:80]
     folder = os.path.join("queue", slug)
-    res = render(set_dir, spec, folder)
+    res = render(set_dir, spec, folder, a.bg_file)
     if len(res["slides"]) < 2:
         sys.exit("a carousel needs at least 2 slides; post a single photo instead")
     exifs = []

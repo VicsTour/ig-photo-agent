@@ -3,7 +3,10 @@
  * VicsTemplate.render(makeCanvas, photos, spec) -> { canvas, slides, width, height }
  *   makeCanvas(w, h)  returns a canvas with a 2D context (document.createElement or @napi-rs/canvas)
  *   photos            [{ img, w, h, label }]  img = anything drawImage accepts
- *   spec              { layout, bg, torn, labels, title, seed }
+ *   spec              { layout, bg, torn, labels, title, seed, bgCrop, bgTone, bgBlur }
+ *   extras            { bgImage: { img, w, h } }  needed when spec.bg === "image"
+ *     bgCrop {zoom >= 1, x 0..1, y 0..1}  which part of the image covers the whole strip
+ *     bgTone -60..60   negative darkens, positive lightens;  bgBlur 0..20
  * The returned canvas is one long strip (slides * 1080) x 1350; cut it into 1080-wide slides.
  *
  * Layouts:  panorama  photos run across the slide edges, so swiping feels continuous
@@ -141,11 +144,13 @@
     ctx.restore();
   }
 
+  var HALO = null; // set while rendering over a photo background, so labels stay readable
   function label(ctx, text, x, y, size, ink, rot, align) {
     if (!text) return;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate((rot || 0) * Math.PI / 180);
+    if (HALO) { ctx.shadowColor = HALO; ctx.shadowBlur = 14; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0; }
     ctx.fillStyle = ink;
     ctx.font = "600 " + size + "px " + FONT;
     ctx.textAlign = align || "left";
@@ -173,6 +178,44 @@
     ctx.textBaseline = "middle";
     ctx.fillText(text, 0, 4, w - 50);
     ctx.restore();
+  }
+
+  // the strip covered by one image: zoom + focus point decide the crop
+  function cropRect(iw, ih, w, h, crop) {
+    crop = crop || {};
+    var zoom = clamp(+crop.zoom || 1, 1, 4);
+    var sc = Math.max(w / iw, h / ih) * zoom;
+    var vw = w / sc, vh = h / sc;
+    var fx = clamp(crop.x == null ? 0.5 : +crop.x, 0, 1), fy = clamp(crop.y == null ? 0.5 : +crop.y, 0, 1);
+    return { sx: (iw - vw) * fx, sy: (ih - vh) * fy, sw: vw, sh: vh };
+  }
+
+  function imageBackground(makeCanvas, ctx, w, h, bi, spec, strip) {
+    var r = cropRect(bi.w, bi.h, w, h, spec.bgCrop);
+    var blur = clamp(+spec.bgBlur || 0, 0, 20);
+    if (blur > 0) {
+      // soft focus by drawing small and scaling up: same look in the browser and in Node
+      var k = 1 + blur * 0.9, sw = Math.max(8, Math.round(w / k)), sh = Math.max(8, Math.round(h / k));
+      var small = makeCanvas(sw, sh), sc = small.getContext("2d");
+      sc.imageSmoothingEnabled = true; sc.imageSmoothingQuality = "high";
+      sc.drawImage(bi.img, r.sx, r.sy, r.sw, r.sh, 0, 0, sw, sh);
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(small, 0, 0, sw, sh, 0, 0, w, h);
+    } else {
+      ctx.drawImage(bi.img, r.sx, r.sy, r.sw, r.sh, 0, 0, w, h);
+    }
+    var tone = clamp(+spec.bgTone || 0, -60, 60);
+    if (tone) {
+      ctx.fillStyle = tone < 0 ? "rgba(0,0,0," + (-tone / 100) + ")" : "rgba(255,255,255," + (tone / 100) + ")";
+      ctx.fillRect(0, 0, w, h);
+    }
+    // pick label ink from how bright the background came out
+    var probe = makeCanvas(24, 6), pc = probe.getContext("2d");
+    pc.drawImage(strip, 0, 0, w, h, 0, 0, 24, 6);
+    var d = pc.getImageData(0, 0, 24, 6).data, sum = 0;
+    for (var i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    var lum = sum / (d.length / 4) / 255;
+    return lum > 0.55 ? { ink: "#1d1d1b", halo: "rgba(255,255,255,0.75)" } : { ink: "#f6f3ec", halo: "rgba(0,0,0,0.6)" };
   }
 
   function background(ctx, w, h, bg, rnd) {
@@ -348,7 +391,7 @@
     for (var k in DEFAULTS) s[k] = DEFAULTS[k];
     for (var j in (spec || {})) if (spec[j] !== undefined && spec[j] !== null) s[j] = spec[j];
     if (LAYOUTS.indexOf(s.layout) < 0) s.layout = DEFAULTS.layout;
-    if (!BGS[s.bg]) s.bg = DEFAULTS.bg;
+    if (!BGS[s.bg] && s.bg !== "image") s.bg = DEFAULTS.bg;
     s.seed = (s.seed | 0) || 1;
     return s;
   }
@@ -361,17 +404,29 @@
     return { spec: spec, rnd: rnd, plan: layouts[spec.layout](list, spec, rnd, spec.bg) };
   }
 
-  function render(makeCanvas, photos, spec) {
+  function render(makeCanvas, photos, spec, extras) {
     if (!photos.length) throw new Error("no photos");
-    var pl = plan(photos, spec), s = pl.spec, bg = BGS[s.bg];
+    spec = normalize(spec);
+    var bi = extras && extras.bgImage;
+    if (spec.bg === "image" && !(bi && bi.img)) spec.bg = "paper";
+    var pl = plan(photos, spec), s = pl.spec;
     var w = pl.plan.slides * SW, canvas = makeCanvas(w, SH), ctx = canvas.getContext("2d");
-    background(ctx, w, SH, bg, rng(s.seed + 99));
-    pl.plan.draw(ctx, bg.ink);
+    var ink, theme = s.bg;
+    if (s.bg === "image") {
+      var look = imageBackground(makeCanvas, ctx, w, SH, bi, s, canvas);
+      ink = look.ink; HALO = look.halo; theme = look.ink === "#1d1d1b" ? "paper" : "black";
+    } else {
+      background(ctx, w, SH, BGS[s.bg], rng(s.seed + 99));
+      ink = BGS[s.bg].ink; HALO = null;
+    }
+    try { pl.plan.draw(ctx, ink, theme); } finally { HALO = null; }
     titleSlip(ctx, s.title, rng(s.seed + 5));
     return { canvas: canvas, slides: pl.plan.slides, width: w, height: SH, spec: s };
   }
 
-  var api = { render: render, normalize: normalize, LAYOUTS: LAYOUTS, BGS: BGS, DEFAULTS: DEFAULTS,
+  function slideCount(photos, spec) { return plan(photos, normalize(spec)).plan.slides; }
+
+  var api = { render: render, normalize: normalize, cropRect: cropRect, slideCount: slideCount, LAYOUTS: LAYOUTS, BGS: BGS, DEFAULTS: DEFAULTS,
     SLIDE_W: SW, SLIDE_H: SH, MAX_SLIDES: MAX_SLIDES, FONT: FONT };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.VicsTemplate = api;

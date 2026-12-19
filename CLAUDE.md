@@ -99,6 +99,12 @@ Defaults for a new proposal: `panorama`, `paper`, torn + labels on, `title` = pl
 (e.g. "bandung, des") only if the place is in the Lightroom notes, else "". Labels: 1–2 lower-case words per photo,
 from the Lightroom title or what is plainly visible (e.g. "sunset", "pasar pagi"); never invent places or names.
 Max 10 slides. Look at the rendered strip before proposing; if a seam cuts a face awkwardly, change `seed` or `order`.
+Photo background (owner sets it in the Studio; propose it yourself only if asked): `bg: "image"` plus
+`bgImage` (`{"source": "photo", "name": "<file in the set>"}` or `{"source": "upload", "asset": "<Studio asset id>"}`),
+`bgCrop` (`{"zoom": 1–3, "x": 0–1, "y": 0–1}`: which part of the picture covers the whole carousel strip),
+`bgTone` (-60 darker … +60 lighter) and `bgBlur` (0–20). An uploaded background must be passed as a file:
+`read_asset` (Studio slug, the asset id) → save the bytes to `/home/claude/bg/<id>.jpg` → add `--bg-file /home/claude/bg/<id>.jpg`
+to `carousel.py render` / `approve.py --set`. If the asset can't be read, set the doc to `revise` with an `agent_reply` saying so.
 
 ## Studio (the owner's review page)
 The Studio is a Claude artifact (`config/studio.json` → `slug`). Use the artifact tools: `db_query`/`db_get`/`db_write`
@@ -122,7 +128,8 @@ Status flow: `proposed` → owner sets `approved` | `revise` (+ `note`) | `skip`
 1. Clone/pull the repo, read this file and `config/profile.md`.
 2. `db_query` collection `posts` where `status` in ["approved","revise","skip","cancel_requested","queued"] (skip `demo: true`).
 3. For each **approved** doc (re-check that `set` still exists in inbox/):
-   - Caption → `/tmp/caption.txt`; for a carousel write `doc.spec` → `/tmp/spec.json`.
+   - Caption → `/tmp/caption.txt`; for a carousel write `doc.spec` → `/tmp/spec.json`
+     (if `spec.bgImage.source` is `"upload"`, fetch it first as in "Carousel template" and pass `--bg-file`).
    - `publish_at` = `target_time` (WIB) minus 45 minutes, with `+07:00`; if that is less than 10 minutes from now, use now.
    - Run `scripts/approve.py` (`--set` or `--photo`; single photos use `--fit` from `doc.spec.fit` or `pad-white` when Instagram needs it).
    - Commit + push as in "Handling the owner's reply". Upload `queue/<slug>/strip.jpg` (carousel) or `photo.jpg` (single) with

@@ -1,6 +1,6 @@
 // Node side of the carousel template: renders slides with the same code the Studio page uses.
 //   node template/render.mjs job.json
-// job.json: { "photos": [{"file": "...jpg", "label": "..."}], "spec": {...}, "out": "dir" }
+// job.json: { "photos": [{"file": "...jpg", "label": "..."}], "spec": {...}, "out": "dir", "bg_file": "...jpg" (optional) }
 // Writes <out>/slide-01.jpg … and <out>/strip.jpg (a small preview of all slides side by side).
 import { createRequire } from "node:module";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -20,7 +20,12 @@ for (const p of job.photos) {
   const img = await loadImage(p.file);
   photos.push({ img, w: img.width, h: img.height, label: p.label || "" });
 }
-const res = T.render((w, h) => createCanvas(w, h), photos, job.spec);
+let extras = {};
+if (job.bg_file) {
+  const bimg = await loadImage(job.bg_file);
+  extras.bgImage = { img: bimg, w: bimg.width, h: bimg.height };
+}
+const res = T.render((w, h) => createCanvas(w, h), photos, job.spec, extras);
 mkdirSync(job.out, { recursive: true });
 const files = [];
 for (let i = 0; i < res.slides; i++) {
